@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>HeliAssist - Helipad Assessment</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- SunCalc library for sunrise/sunset calculations -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/suncalc/1.8.0/suncalc.min.js"></script>
+    <!-- Leaflet.js for interactive maps -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    <style>
+        /* Custom font and base styling for a professional feel */
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&display=swap');
+        
+        :root {
+            --base-bg: #050508; /* Near black */
+            --scrim-bg: rgba(5, 5, 8, 0.6);
+            --panel-bg: rgba(20, 20, 25, 0.7);
+            --border-color: rgba(56, 189, 248, 0.2);
+            --accent-primary: #0ea5e9; /* Sky Blue */
+            --text-primary: #f8fafc;
+            --text-secondary: #94a3b8;
+            --danger-color: #ef4444;
+            --warning-color: #f59e0b;
+            --success-color: #22c55e;
+        }
+
+        body, html {
+            font-family: 'Inter', sans-serif;
+            height: 100%;
+            margin: 0;
+            overflow: hidden;
+            background-color: var(--base-bg);
+            color: var(--text-primary);
+        }
+
+        #app-container { position: relative; width: 100%; height: 100%; overflow: hidden; }
+        #camera-feed { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; }
+
+        #overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 25; display: flex; flex-direction: column; pointer-events: none; }
+        #overlay > * { pointer-events: auto; }
+
+        .data-panel { padding: 0.5rem 1rem; margin: 0.5rem; font-size: 0.8rem; text-shadow: 0 1px 3px rgba(0,0,0,0.5); }
+        .data-point { display: flex; align-items: center; margin-bottom: 0.35rem; color: var(--accent-primary); font-weight: 700; }
+        .data-point span { color: var(--text-primary); font-weight: 500; margin-left: 0.5rem;}
+        .data-point:last-child { margin-bottom: 0; }
+        .data-icon { width: 16px; height: 16px; color: var(--accent-primary); flex-shrink: 0; }
+
+        #direction-ribbon-container { width: 100%; overflow: hidden; position: relative; height: 50px; background: linear-gradient(to bottom, var(--scrim-bg), transparent); }
+        #direction-ribbon { height: 100%; position: absolute; display: flex; align-items: center; transition: transform 0.1s linear; }
+        .ribbon-marker { width: 1px; height: 8px; background-color: var(--text-secondary); margin: 0 4px; }
+        .ribbon-label { display: flex; flex-direction: column; align-items: center; color: var(--text-primary); width: 40px; font-weight: 700; font-size: 0.9rem; }
+        .ribbon-label .degree-text { font-size: 0.7rem; color: var(--text-secondary); font-weight: 500; }
+        .ribbon-label .tick-major { width: 1px; height: 16px; background-color: var(--text-primary); }
+        .ribbon-label .tick-cardinal { width: 2px; height: 20px; background-color: var(--accent-primary); }
+        #heading-indicator { position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: 2px; height: 100%; background: var(--accent-primary); z-index: 11; }
+        #heading-display { position: absolute; top: 55px; left: 50%; transform: translateX(-50%); background: var(--scrim-bg); backdrop-filter: blur(5px); color: #fff; padding: 4px 10px; border-radius: 6px; font-size: 0.9rem; font-weight: 700; z-index: 12; border: 1px solid var(--border-color); }
+        
+        #control-bar { background: var(--panel-bg); border: 1px solid var(--border-color); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-radius: 9999px; padding: 0.5rem; box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37); }
+        .control-button { width: 48px; height: 48px; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: all 0.2s ease; color: var(--text-secondary); background: transparent; }
+        .control-button:hover { color: var(--text-primary); background: rgba(255,255,255,0.1); }
+        #record-button { width: 64px; height: 64px; background: var(--danger-color); color: white; box-shadow: 0 0 15px rgba(239, 68, 68, 0.5); }
+        #record-button.recording { animation: pulse 1.5s infinite; }
+        @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); } 70% { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); } 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); } }
+
+        #saved-assessments { background: linear-gradient(to top, var(--scrim-bg), transparent); }
+        #saved-list { max-height: 20vh; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--accent-primary) transparent;}
+        #saved-list::-webkit-scrollbar { width: 4px; }
+        #saved-list::-webkit-scrollbar-track { background: transparent; }
+        #saved-list::-webkit-scrollbar-thumb { background: var(--accent-primary); border-radius: 4px; }
+        .saved-item { display: flex; justify-content: space-between; align-items: center; background-color: var(--panel-bg); padding: 0.6rem; border-radius: 0.5rem; margin: 0 0.5rem 0.25rem; cursor: pointer; transition: background-color 0.2s; border: 1px solid var(--border-color); }
+        .saved-item:hover { background-color: var(--accent-primary); }
+        .delete-btn { background: var(--danger-color); color: white; border: none; border-radius: 50%; width: 24px; height: 24px; font-weight: bold; cursor: pointer; line-height: 24px; text-align: center; }
+        
+        .panel-base { transition: opacity 0.3s ease, transform 0.3s ease; }
+        .panel-hidden { opacity: 0; transform: translateY(100%); pointer-events: none; }
+        #map { width: 100%; height: 100%; }
+        #back-to-camera-btn { z-index: 1001; }
+
+        #metar-panel .tab-button { background-color: transparent; border: none; color: var(--text-secondary); padding: 0.5rem 1rem; cursor: pointer; }
+        #metar-panel .tab-button.active { color: var(--accent-primary); border-bottom: 2px solid var(--accent-primary); }
+        #metar-panel .tab-content { display: none; }
+        #metar-panel .tab-content.active { display: block; }
+
+        #permission-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 100; background-color: rgba(5, 5, 8, 0.95); display: flex; flex-direction: column; align-items: center; justify-content: center; cursor: pointer; transition: opacity 0.5s ease; }
+    </style>
+</head>
+<body class="bg-black text-white">
+
+    <div id="app-container">
+        <!-- Live camera feed -->
+        <video id="camera-feed" playsinline autoplay muted></video>
+        
+        <!-- Static background for replay mode -->
+        <div id="replay-background" class="hidden absolute inset-0 bg-gray-900 z-[5]"></div>
+
+        <!-- Overlays for data and controls -->
+        <div id="overlay">
+            
+            <div id="direction-ribbon-container"> <div id="direction-ribbon"></div> <div id="heading-indicator"></div> </div>
+            <div id="heading-display">---°</div>
+
+            <div id="main-ui-block" class="flex-grow flex flex-col justify-between">
+                <div class="flex flex-col sm:flex-row justify-between items-start">
+                    <div class="data-panel text-left w-auto">
+                        <div class="data-point"><svg class="data-icon" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>COORDS:<span id="coords">--° --' --" N, --° --' --" E</span></div>
+                        <div class="data-point"><svg class="data-icon" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 16 4-16 4 16m-8 0h8M13 16s2 2 4 2 4-2 4-2M1 16s2 2 4 2 4-2 4-2"/></svg>ELEV:<span id="elevation">---- ft</span></div>
+                        <div class="data-point"><svg class="data-icon" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.7 7.7a2.5 2.5 0 1 1-5 0"/><path d="M12 17.8a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"/><path d="M6.3 7.7a2.5 2.5 0 1 1-5 0"/><path d="m12 12.8-1.7-1"/><path d="m10.3 7.7-1.7-1"/><path d="M17.7 12.8-16 11.1"/></svg>WIND:<span id="wind">---/-- KT</span></div>
+                        <div class="data-point"><svg class="data-icon" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12v3.5"/><path d="M12 8.5V5"/><path d="M12 2a10 10 0 1 0 10 10"/><path d="M12 22a10 10 0 1 1-10-10"/></svg>D-ALT:<span id="d-alt">---- ft</span></div>
+                    </div>
+                    <div class="data-panel text-right w-auto self-end sm:self-start">
+                        <div class="data-point justify-end">TEMP:<span id="temp">--°C</span></div>
+                        <div class="data-point justify-end">QNH:<span id="qnh">---- hPa</span></div>
+                        <div class="data-point justify-end">TIME:<span id="time">--:--:--</span></div>
+                        <div class="data-point justify-end">SUN:<span id="solar">--:-- | --:--</span></div>
+                    </div>
+                </div>
+
+                <div class="flex flex-col items-center p-2 sm:p-4">
+                     <div id="control-bar" class="flex items-center space-x-2">
+                        <button id="map-toggle" title="Map" class="control-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" x2="9" y1="3" y2="18"/><line x1="15" x2="15" y1="6" y2="21"/></svg></button>
+                        <button id="metar-toggle" title="METARs" class="control-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 17a5 5 0 0 0-8.18-4.32 5.5 5.5 0 0 0-9.64 2.24A6.5 6.5 0 0 0 8 22h11.5a4.5 4.5 0 0 0 0-9h-1.34"/></svg></button>
+                        <button id="record-button" title="Record Video" class="control-button"><div class="w-4 h-4 bg-white rounded-full transition-all"></div></button>
+                        <button id="save-button" title="Save Assessment" class="control-button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg></button>
+                     </div>
+                </div>
+            </div>
+
+            <div id="saved-assessments" class="p-2"> <div id="saved-list"></div> </div>
+            <button id="exit-replay-button" class="hidden absolute bottom-24 left-1/2 -translate-x-1/2 bg-blue-500 px-4 py-2 rounded-full text-sm z-50">RETURN TO LIVE VIEW</button>
+        </div>
+
+        <div id="map-container" class="panel-base panel-hidden absolute inset-0 z-20">
+            <div id="map"></div>
+            <button id="back-to-camera-btn" title="Back to Camera" class="control-button absolute bottom-4 left-1/2 -translate-x-1/2 bg-sky-500 text-white shadow-lg w-16 h-16"><svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg></button>
+        </div>
+
+        <div id="metar-panel" class="panel-base panel-hidden absolute bottom-0 left-0 right-0 p-2 sm:p-4 bg-black/80 z-30 max-h-[40vh] flex flex-col">
+            <div class="text-center border-b border-gray-700">
+                <button id="metar-tab" class="tab-button active">METAR</button>
+                <button id="taf-tab" class="tab-button">TAF</button>
+            </div>
+            <div id="metar-content" class="tab-content active p-2 overflow-y-auto text-sm font-mono"></div>
+            <div id="taf-content" class="tab-content p-2 overflow-y-auto text-sm font-mono"></div>
+        </div>
+
+        <div id="message-popup" class="hidden absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-gray-800 border border-gray-700 shadow-lg z-50 px-6 py-4 rounded-lg text-center"><p id="message-text"></p></div>
+
+        <div id="permission-overlay">
+            <h2 class="text-2xl font-bold text-white mb-2">HeliAssist</h2>
+            <p class="text-gray-300 mb-4">Remote Helipad Assessment Tool</p>
+            <div class="border-2 border-sky-500 rounded-full p-4"><svg class="w-12 h-12 text-sky-400" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z"/><path d="m9 12 2 2 4-4"/></svg></div>
+            <p class="mt-4 text-lg font-medium text-white animate-pulse">TAP TO START</p>
+        </div>
+    </div>
+
+    <script type="module">
+        // --- DOM ELEMENT REFERENCES ---
+        const cameraFeed = document.getElementById('camera-feed'), overlay = document.getElementById('overlay'), directionRibbon = document.getElementById('direction-ribbon'), directionRibbonContainer = document.getElementById('direction-ribbon-container'), headingDisplay = document.getElementById('heading-display'), mainUiBlock = document.getElementById('main-ui-block'), savedAssessments = document.getElementById('saved-assessments'), coordsEl = document.getElementById('coords'), elevationEl = document.getElementById('elevation'), windEl = document.getElementById('wind'), tempEl = document.getElementById('temp'), timeEl = document.getElementById('time'), solarEl = document.getElementById('solar'), recordButton = document.getElementById('record-button'), saveButton = document.getElementById('save-button'), mapToggle = document.getElementById('map-toggle'), metarToggle = document.getElementById('metar-toggle'), mapContainer = document.getElementById('map-container'), metarPanel = document.getElementById('metar-panel'), savedListContainer = document.getElementById('saved-list'), messagePopup = document.getElementById('message-popup'), messageText = document.getElementById('message-text'), replayBackground = document.getElementById('replay-background'), exitReplayButton = document.getElementById('exit-replay-button'), permissionOverlay = document.getElementById('permission-overlay'), backToCameraBtn = document.getElementById('back-to-camera-btn'), dAltEl = document.getElementById('d-alt'), qnhEl = document.getElementById('qnh'), metarTab = document.getElementById('metar-tab'), tafTab = document.getElementById('taf-tab'), metarContent = document.getElementById('metar-content'), tafContent = document.getElementById('taf-content');
+
+        // --- STATE & CONFIGURATION ---
+        let isRecording = false, isMapVisible = false, isMetarVisible = false, isReplayMode = false, currentHeading = 0, cameraStream = null, sensorAttached = false, map = null;
+        
+        const CHECKWX_API_KEY = 'befe52cb1fde4b2ab5027ad02cd680d3';
+        const PIXELS_PER_DEGREE = 10;
+        let currentRealtimeData = { lat: null, lon: null, coords_dms: `--° --' --" N, --° --' --" E`, elevation: 0, elevation_ft_str: '---- ft', wind: null, wind_deg: null, temp: null, qnh: null, d_alt: 0, d_alt_str: '---- ft' };
+        
+        // --- API & DATA FUNCTIONS ---
+        async function fetchAviationData(lat, lon) {
+            if (!CHECKWX_API_KEY || CHECKWX_API_KEY === 'YOUR_API_KEY_HERE') {
+                console.warn("CheckWX API key missing.");
+                showMessage("Aviation WX API key missing.", 3000);
+                return false;
+            }
+            
+            const headers = { 'X-API-Key': CHECKWX_API_KEY };
+            const url = `https://api.checkwx.com/metar/lat/${lat}/lon/${lon}/radius/100/decoded`;
+            
+            try {
+                const response = await fetch(url, { headers });
+                 if (!response.ok) throw new Error(`API Error: ${response.status}`);
+                const data = await response.json();
+
+                if (data.results > 0) {
+                    const metar = data.data[0];
+                    if (metar.barometer) currentRealtimeData.qnh = metar.barometer.hpa;
+                    if (metar.temperature) currentRealtimeData.temp = metar.temperature.celsius;
+                    if (metar.wind) {
+                        currentRealtimeData.wind = metar.wind.speed_kts;
+                        currentRealtimeData.wind_deg = metar.wind.degrees;
+                    }
+                    return true;
+                } else {
+                     showMessage("No weather stations found nearby.", 3000);
+                     return false;
+                }
+            } catch (error) {
+                console.error("Could not fetch aviation data:", error);
+                showMessage("Failed to load live weather.", 3000);
+                return false;
+            }
+        }
+        
+        function calculateDensityAltitude() {
+            const { elevation, qnh, temp } = currentRealtimeData;
+            if (elevation === null || qnh === null || temp === null) return;
+
+            const pressureAltitude = elevation + (1013.25 - qnh) * 27;
+            const isaTemperature = 15 - (pressureAltitude / 1000) * 1.98;
+            const densityAltitude = pressureAltitude + 120 * (temp - isaTemperature);
+            
+            currentRealtimeData.d_alt = Math.round(densityAltitude);
+            currentRealtimeData.d_alt_str = `${Math.round(densityAltitude).toLocaleString()} ft`;
+        }
+
+        function decimalToDMS(decimal, isLat) {
+            const absDecimal = Math.abs(decimal);
+            const degrees = Math.floor(absDecimal);
+            const minutesFloat = (absDecimal - degrees) * 60;
+            const minutes = Math.floor(minutesFloat);
+            const seconds = Math.floor((minutesFloat - minutes) * 60);
+            const direction = isLat ? (decimal >= 0 ? 'N' : 'S') : (decimal >= 0 ? 'E' : 'W');
+            return `${degrees}° ${minutes}' ${seconds}" ${direction}`;
+        }
+
+        function updateLocationUI(coords) {
+            const { latitude, longitude, altitude } = coords;
+            
+            currentRealtimeData.lat = latitude;
+            currentRealtimeData.lon = longitude;
+            currentRealtimeData.coords_dms = `${decimalToDMS(latitude, true)}, ${decimalToDMS(longitude, false)}`;
+            
+            if (altitude) {
+                currentRealtimeData.elevation = Math.round(altitude * 3.28084);
+                currentRealtimeData.elevation_ft_str = `${currentRealtimeData.elevation.toLocaleString()} ft`;
+            } else {
+                currentRealtimeData.elevation = 0;
+                currentRealtimeData.elevation_ft_str = `~0 ft (No GPS Alt)`;
+            }
+            
+            const solarData = SunCalc.getTimes(new Date(), latitude, longitude);
+            const sunrise = solarData.sunrise.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            const sunset = solarData.sunset.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            solarEl.textContent = `${sunrise} | ${sunset}`;
+        }
+
+        async function startGeolocation() {
+             if (!navigator.geolocation) {
+                showMessage("Geolocation is not supported by your browser.", 5000);
+                return;
+            }
+
+            const success = async (position) => {
+                updateLocationUI(position.coords);
+                const weatherSuccess = await fetchAviationData(position.coords.latitude, position.coords.longitude);
+                if (weatherSuccess) {
+                    calculateDensityAltitude();
+                }
+                updateDisplay(currentRealtimeData);
+            };
+
+            const error = () => {
+                showMessage("Unable to retrieve location. Please check browser permissions.", 5000);
+            };
+            
+            navigator.geolocation.watchPosition(success, error, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
+        }
+        
+        // --- UI & CORE LOGIC ---
+        async function setupCamera() {
+            try {
+                const constraints = { video: { facingMode: 'environment' }, audio: false };
+                cameraStream = await navigator.mediaDevices.getUserMedia(constraints);
+                cameraFeed.srcObject = cameraStream;
+            } catch (err) {
+                console.error("Error accessing camera:", err);
+                showMessage("Could not access camera. Please grant permission.", 5000);
+            }
+        }
+        function stopCamera() {
+             if (cameraStream) {
+                cameraStream.getTracks().forEach(track => track.stop());
+                cameraFeed.srcObject = null;
+            }
+        }
+        function updateHeading(newHeading) {
+            currentHeading = (newHeading % 360 + 360) % 360;
+            const offset = (window.innerWidth / 2) - (currentHeading * PIXELS_PER_DEGREE);
+            directionRibbon.style.transform = `translateX(${offset}px)`;
+            headingDisplay.textContent = `${Math.round(currentHeading).toString().padStart(3, '0')}°`;
+        }
+        function handleOrientation(event) {
+            let heading = event.webkitCompassHeading || (360 - event.alpha);
+            updateHeading(heading);
+        }
+        function updateTime() {
+             const now = new Date();
+            timeEl.textContent = `${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+        }
+        function showMessage(message, duration = 3000) {
+            messageText.innerHTML = message;
+            messagePopup.classList.remove('hidden');
+            setTimeout(() => {
+                messagePopup.classList.add('hidden');
+            }, duration);
+        }
+        function renderSavedAssessments() {
+            const assessments = JSON.parse(localStorage.getItem('helipadAssessments')) || [];
+            const reversedAssessments = [...assessments].reverse();
+            savedListContainer.innerHTML = '';
+
+            if (reversedAssessments.length === 0) {
+                 savedListContainer.innerHTML = '<p class="text-center text-xs text-gray-400">No saved assessments yet.</p>';
+                 return;
+            }
+            reversedAssessments.forEach((assessment, index) => {
+                const item = document.createElement('div');
+                item.className = 'saved-item';
+                item.innerHTML = `<div>
+                                    <p class="text-xs font-bold">${new Date(assessment.timestamp).toLocaleString()}</p>
+                                    <p class="text-xs text-gray-300">${assessment.data.coords_dms}</p>
+                                  </div>
+                                  <div class="flex items-center">
+                                      <button class="delete-btn" data-timestamp="${assessment.timestamp}">&times;</button>
+                                  </div>`;
+                
+                item.querySelector('div').onclick = () => enterReplayMode(assessment);
+                item.querySelector('.delete-btn').onclick = (e) => {
+                    e.stopPropagation();
+                    deleteAssessment(assessment.timestamp);
+                };
+                savedListContainer.appendChild(item);
+            });
+        }
+        function deleteAssessment(timestamp) {
+            let assessments = JSON.parse(localStorage.getItem('helipadAssessments')) || [];
+            assessments = assessments.filter(a => a.timestamp !== timestamp);
+            localStorage.setItem('helipadAssessments', JSON.stringify(assessments));
+            renderSavedAssessments();
+            showMessage('Assessment deleted.');
+        }
+
+        function updateDisplay(data) {
+             coordsEl.textContent = data.lat ? data.coords_dms : 'Loading...';
+             elevationEl.textContent = data.lat ? data.elevation_ft_str : 'Loading...';
+             windEl.textContent = data.wind !== null ? `${String(data.wind_deg).padStart(3, '0')}/${String(data.wind).padStart(2,'0')} KT` : 'Loading...';
+             tempEl.textContent = data.temp !== null ? `${data.temp}°C` : 'Loading...';
+             qnhEl.textContent = data.qnh !== null ? `${data.qnh} hPa` : 'Loading...';
+             dAltEl.textContent = data.qnh !== null ? data.d_alt_str : 'Loading...';
+
+            if (data.d_alt > 6000) { dAltEl.style.color = 'var(--danger-color)'; } 
+            else if (data.d_alt > 3000) { dAltEl.style.color = 'var(--warning-color)'; } 
+            else { dAltEl.style.color = 'var(--text-primary)'; }
+        }
+        
+        function enterReplayMode(assessment) {
+            isReplayMode = true;
+            stopCamera();
+            cameraFeed.classList.add('hidden');
+            replayBackground.classList.remove('hidden');
+            exitReplayButton.classList.remove('hidden');
+            updateDisplay(assessment.data);
+            const savedDate = new Date(assessment.timestamp);
+            timeEl.textContent = `${savedDate.toLocaleTimeString()}`;
+            const solarData = SunCalc.getTimes(savedDate, assessment.data.lat, assessment.data.lon);
+            const sunrise = solarData.sunrise.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            const sunset = solarData.sunset.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            solarEl.textContent = `${sunrise} | ${sunset}`;
+            showMessage(`Displaying saved assessment from ${savedDate.toLocaleString()}`);
+        }
+        function exitReplayMode() {
+            isReplayMode = false;
+            setupCamera();
+            cameraFeed.classList.remove('hidden');
+            replayBackground.classList.add('hidden');
+            exitReplayButton.classList.add('hidden');
+            startGeolocation();
+            updateTime();
+            showMessage("Returned to live view");
+        }
+
+        // --- EVENT LISTENERS ---
+        recordButton.addEventListener('click', () => {
+             if (isReplayMode) return;
+            isRecording = !isRecording;
+            recordButton.classList.toggle('recording', isRecording);
+            const innerCircle = recordButton.querySelector('div');
+            if (isRecording) { innerCircle.classList.remove('rounded-full', 'w-4', 'h-4'); innerCircle.classList.add('rounded', 'w-3', 'h-3'); showMessage('Recording Started (Simulated)'); } 
+            else { innerCircle.classList.add('rounded-full', 'w-4', 'h-4'); innerCircle.classList.remove('rounded', 'w-3', 'h-3'); showMessage('Recording Saved (Simulated)'); }
+        });
+        saveButton.addEventListener('click', () => {
+             if (isReplayMode || !currentRealtimeData.lat) {
+                 showMessage("Cannot save assessment without live data.", 3000);
+                 return;
+             };
+             const assessments = JSON.parse(localStorage.getItem('helipadAssessments')) || [];
+             const newAssessment = { timestamp: new Date().toISOString(), data: { ...currentRealtimeData } };
+             assessments.push(newAssessment);
+             localStorage.setItem('helipadAssessments', JSON.stringify(assessments));
+             renderSavedAssessments();
+             showMessage('Current assessment saved!');
+        });
+        
+        function toggleMapView(showMap) {
+            isMapVisible = showMap;
+            mapContainer.classList.toggle('panel-hidden', !showMap);
+            const uiElements = [directionRibbonContainer, headingDisplay, mainUiBlock, savedAssessments];
+            uiElements.forEach(el => { el.style.display = showMap ? 'none' : (el.id === 'main-ui-block' ? 'flex' : ''); });
+            if (showMap) {
+                if (currentRealtimeData.lat && currentRealtimeData.lon) {
+                    const center = [currentRealtimeData.lat, currentRealtimeData.lon];
+                    if (!map) {
+                        map = L.map('map').setView(center, 15);
+                        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
+                        L.marker(center).addTo(map).bindPopup('Current Location.').openPopup();
+                    } else { map.setView(center); setTimeout(() => map.invalidateSize(), 100); }
+                } else { showMessage("Waiting for location to show map...", 2000) }
+            }
+        }
+
+        mapToggle.addEventListener('click', () => toggleMapView(true));
+        backToCameraBtn.addEventListener('click', () => toggleMapView(false));
+
+        metarToggle.addEventListener('click', async () => {
+            if (isMapVisible) return;
+            isMetarVisible = !isMetarVisible;
+            metarPanel.classList.toggle('panel-hidden', !isMetarVisible);
+            metarToggle.classList.toggle('active', isMetarVisible);
+            if (isMetarVisible && currentRealtimeData.lat) {
+                metarContent.innerHTML = `<p class="text-center">Loading...</p>`;
+                tafContent.innerHTML = `<p class="text-center">Loading...</p>`;
+                const headers = { 'X-API-Key': CHECKWX_API_KEY };
+                const lat = currentRealtimeData.lat, lon = currentRealtimeData.lon;
+                try {
+                    const metarUrl = `https://api.checkwx.com/metar/lat/${lat}/lon/${lon}/radius/25`;
+                    const metarResponse = await fetch(metarUrl, { headers });
+                    const metarData = await metarResponse.json();
+                    if (metarData.results > 0) { metarContent.innerHTML = metarData.data.map(m => `<p><b>${m.icao}:</b> ${m.raw_text}</p>`).join(''); } 
+                    else { metarContent.innerHTML = `<p class="text-center">No METARs found within 25nm.</p>`; }
+                } catch(e) { metarContent.innerHTML = `<p class="text-center text-red-500">Could not load METARs.</p>`; }
+                try {
+                    const tafUrl = `https://api.checkwx.com/taf/lat/${lat}/lon/${lon}/radius/25`;
+                    const tafResponse = await fetch(tafUrl, { headers });
+                    const tafData = await tafResponse.json();
+                    if (tafData.results > 0) { tafContent.innerHTML = tafData.data.map(t => `<p><b>${t.icao}:</b> ${t.raw_text}</p>`).join(''); } 
+                    else { tafContent.innerHTML = `<p class="text-center">No TAFs found within 25nm.</p>`; }
+                } catch(e) { tafContent.innerHTML = `<p class="text-center text-red-500">Could not load TAFs.</p>`; }
+            } else if (isMetarVisible) {
+                metarContent.innerHTML = `<p class="text-center">Waiting for location...</p>`;
+                tafContent.innerHTML = `<p class="text-center">Waiting for location...</p>`;
+            }
+        });
+        
+        metarTab.addEventListener('click', () => { metarTab.classList.add('active'); tafTab.classList.remove('active'); metarContent.classList.add('active'); tafContent.classList.remove('active'); });
+        tafTab.addEventListener('click', () => { tafTab.classList.add('active'); metarTab.classList.remove('active'); tafContent.classList.add('active'); metarContent.classList.remove('active'); });
+        exitReplayButton.addEventListener('click', exitReplayMode);
+        
+        function handlePermissions() {
+            if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+                DeviceOrientationEvent.requestPermission()
+                .then(permissionState => { if (permissionState === 'granted') { window.addEventListener('deviceorientation', handleOrientation); sensorAttached = true; } 
+                else { showMessage("Compass permission denied.", 3000); } }).catch(console.error);
+            } else if (window.DeviceOrientationEvent) { window.addEventListener('deviceorientation', handleOrientation); sensorAttached = true; }
+            setupCamera();
+            startGeolocation();
+            permissionOverlay.style.opacity = '0';
+            setTimeout(() => { permissionOverlay.style.display = 'none'; }, 500);
+        }
+
+        function initialize() {
+            permissionOverlay.addEventListener('click', handlePermissions, { once: true });
+            let isDragging = false, startX, startHeading;
+            directionRibbonContainer.addEventListener('mousedown', (e) => { if (sensorAttached) return; isDragging = true; startX = e.clientX; startHeading = currentHeading; });
+            window.addEventListener('mousemove', (e) => { if (!isDragging) return; const deltaX = e.clientX - startX; const headingChange = deltaX / PIXELS_PER_DEGREE; updateHeading(startHeading - headingChange); });
+            window.addEventListener('mouseup', () => { isDragging = false; });
+            directionRibbonContainer.addEventListener('mouseleave', () => { isDragging = false; });
+            const ribbonWidth = 360 * PIXELS_PER_DEGREE;
+            directionRibbon.style.width = `${ribbonWidth}px`;
+            for (let i = 0; i < 360; i++) {
+                if (i % 90 === 0) { const label = document.createElement('div'); label.className = 'ribbon-label'; const c = {0: 'N', 90: 'E', 180: 'S', 270: 'W'}[i]; label.innerHTML = `<p>${c}</p><div class="tick-cardinal"></div>`; directionRibbon.appendChild(label); }
+                else if (i % 15 === 0) { const label = document.createElement('div'); label.className = 'ribbon-label'; label.innerHTML = `<p class="degree-text">${String(i).padStart(3, '0')}</p><div class="tick-major"></div>`; directionRibbon.appendChild(label); }
+                else if (i % 5 === 0) { const marker = document.createElement('div'); marker.className = 'ribbon-marker'; directionRibbon.appendChild(marker); }
+            }
+            updateDisplay(currentRealtimeData);
+            updateTime();
+            setInterval(updateTime, 1000);
+            renderSavedAssessments();
+        }
+
+        initialize();
+    </script>
+</body>
+</html>
